@@ -1689,7 +1689,11 @@ async function gfetch(url, opt = {}) {
   if (!token) { askRelogin(); throw new Error('Cần đăng nhập lại'); }
   const r = await fetch(url, { ...opt, cache: 'no-store', headers: { ...opt.headers, Authorization: 'Bearer ' + token } });
   if (r.status === 401) { localStorage.removeItem('ncd_token'); askRelogin(); }
-  if (!r.ok) throw new Error('Google Drive báo lỗi ' + r.status);
+  if (!r.ok) {
+    let why = '';
+    try { why = (await r.json()).error.message; } catch (e) { console.warn(e); }
+    throw new Error('Google Drive báo lỗi ' + r.status + ': ' + why);
+  }
   return r;
 }
 async function driveList(q) {
@@ -1751,7 +1755,7 @@ async function pull() {
   baseData = JSON.stringify(remote.data);
   state.dirty = snapshot() !== JSON.stringify(Object.fromEntries(DB_FILES.map((n) => [n, remote.data[n] ?? state.data[n]])));
   cacheLocal();
-  render();
+  if (document.querySelector('.nav-item')) render();
 }
 async function saveAll() {
   if (syncing || busy()) return;
@@ -1828,9 +1832,11 @@ function updateStorageUI() {
   };
   hint.append(document.createElement('br'), out);
 }
-function loginGate() {
+function loginGate(error) {
   renderGate('<h2>Đăng nhập</h2><p>Đăng nhập Google để dùng dữ liệu trên Drive.</p><button class="btn btn-primary" id="gLogin">Đăng nhập Google</button>');
-  document.getElementById('gLogin').onclick = () => signIn(startApp);
+  const btn = document.getElementById('gLogin');
+  if (typeof error === 'string') btn.before(Object.assign(document.createElement('p'), { textContent: 'Lỗi: ' + error, style: 'color:#c0392b;word-break:break-word;' }));
+  btn.onclick = () => signIn(startApp);
 }
 async function startApp() {
   state.dirHandle = driveDir;
@@ -1845,7 +1851,8 @@ async function startApp() {
     if (!cache) bootIntoApp();
   } catch (e) {
     console.warn(e);
-    if (!cache) return loginGate();
+    if (!cache) return loginGate(e.message);
+    toast(e.message, true);
   }
   clearInterval(pollTimer);
   pollTimer = setInterval(saveAll, 7000);
