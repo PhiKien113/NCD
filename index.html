@@ -1641,7 +1641,11 @@ function bootIntoApp() {
 }
 
 /* ===== ĐỒNG BỘ GOOGLE DRIVE ===== */
-const API_URL = 'DIEN_URL_CLOUD_RUN';
+const CLIENT_ID = '803528455723-9mtgg7lgc6mnuhikuk53e37r5bfrfivc.apps.googleusercontent.com';
+const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+const DATA_FILE = 'ncd-data.json';
+let tokenClient = null;
+document.head.append(Object.assign(document.createElement('script'), { src: 'https://accounts.google.com/gsi/client', async: true }));
 let token = null, version = null, baseData = null, syncing = false, pollTimer = null;
 const snapshot = () => JSON.stringify(Object.fromEntries(DB_FILES.map((n) => [n, state.data[n]])));
 const applyData = (d) => DB_FILES.forEach((n) => { if (d && d[n] !== undefined) state.data[n] = d[n]; });
@@ -1651,10 +1655,76 @@ function cacheLocal() {
   try { localStorage.setItem('ncd_cache', JSON.stringify({ version, base: baseData, data: snapshot(), dirty: state.dirty })); }
   catch (e) { console.warn('Không lưu được bản tạm', e); }
 }
-async function api(path, opt = {}) {
-  const r = await fetch(API_URL + path, { ...opt, headers: { Authorization: 'Bearer ' + token } });
-  if (r.status === 401) { localStorage.removeItem('ncd_token'); loginGate(); throw new Error('Cần đăng nhập lại'); }
+function savedToken() {
+  try { const t = JSON.parse(localStorage.getItem('ncd_token')); return t && t.exp > Date.now() ? t.v : null; } catch (e) { return null; }
+}
+// Phải gọi từ một cú bấm nút, nếu không trình duyệt sẽ chặn cửa sổ Google.
+function signIn(done) {
+  
+  if (!window.google || !google.accounts) return alert('Chưa tải được thư viện Google. Kiểm tra mạng rồi bấm lại.');
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: 'https://www.googleapis.com/auth/drive.file',
+    callback: (r) => {
+      if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, 'https://www.googleapis.com/auth/drive.file')) return alert('Bạn cần cấp quyền Google Drive.');
+      token = r.access_token;
+      localStorage.setItem('ncd_token', JSON.stringify({ v: token, exp: Date.now() + (r.expires_in - 60) * 1000 }));
+      localStorage.setItem('ncd_logged', '1');
+      const b = document.getElementById('reloginBtn');
+      if (b) b.remove();
+      done();
+    },
+  });
+  tokenClient.requestAccessToken({ prompt: '' });
+}
+function askRelogin() {
+  if (document.getElementById('reloginBtn')) return;
+  const b = Object.assign(document.createElement('button'), { id: 'reloginBtn', className: 'btn btn-primary', textContent: 'Phiên Google đã hết hạn — bấm để đồng bộ tiếp' });
+  b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:80px;z-index:9999;';
+  b.onclick = () => signIn(saveAll);
+  document.body.append(b);
+}
+async function gfetch(url, opt = {}) {
+  token = savedToken();
+  if (!token) { askRelogin(); throw new Error('Cần đăng nhập lại'); }
+  const r = await fetch(url, { ...opt, cache: 'no-store', headers: { ...opt.headers, Authorization: 'Bearer ' + token } });
+  if (r.status === 401) { localStorage.removeItem('ncd_token'); askRelogin(); }
+  if (!r.ok) throw new Error('Google Drive báo lỗi ' + r.status);
   return r;
+}
+async function driveList(q) {
+  const u = `${DRIVE}?pageSize=1000&orderBy=modifiedTime desc&fields=files(id,name,md5Checksum)&q=${encodeURIComponent(q)}`;
+  return (await (await gfetch(u)).json()).files;
+}
+const driveFind = async (name) => (await driveList(`name='${name.replace(/['\\]/g, '\\$&')}' and trashed=false`))[0];
+const jsonPost = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function driveWrite(name, body) {
+  const f = (await driveFind(name)) || (await (await gfetch(DRIVE, jsonPost({ name }))).json());
+  const u = `https://www.googleapis.com/upload/drive/v3/files/${f.id}?uploadType=media&fields=md5Checksum`;
+  return (await gfetch(u, { method: 'PATCH', body })).json();
+}
+// Giữ nguyên giao diện gọi cũ (/data, /files) nhưng làm việc thẳng với Drive.
+async function api(path, opt = {}) {
+  const reply = (status, o) => new Response(status === 204 ? null : JSON.stringify(o), { status });
+  const url = new URL(path, 'https://local');
+  if (url.pathname === '/files') return reply(200, (await driveList('trashed=false')).map((f) => f.name));
+  if (url.pathname.startsWith('/files/')) {
+    const name = decodeURIComponent(url.pathname.slice(7));
+    if (opt.method === 'PUT') { await driveWrite(name, opt.body); return reply(200, {}); }
+    const f = await driveFind(name);
+    return f ? gfetch(`${DRIVE}/${f.id}?alt=media`) : reply(404, {});
+  }
+  const f = await driveFind(DATA_FILE);
+  if (opt.method === 'PUT') {
+    const { base, data } = JSON.parse(opt.body);
+    if (((f && f.md5Checksum) || null) !== base) return reply(409, {});
+    const backup = `backup-${new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10)}.json`;
+    if (f && !(await driveFind(backup))) await gfetch(`${DRIVE}/${f.id}/copy`, jsonPost({ name: backup }));
+    return reply(200, { version: (await driveWrite(DATA_FILE, JSON.stringify(data))).md5Checksum });
+  }
+  if (!f) return reply(200, { version: null, data: null });
+  if (f.md5Checksum === url.searchParams.get('since')) return reply(204);
+  return reply(200, { version: f.md5Checksum, data: await (await gfetch(`${DRIVE}/${f.id}?alt=media`)).json() });
 }
 // Gộp 3 chiều theo từng bản ghi: chỉ mục mình đã sửa mới đè lên bản trên Drive.
 function merge(base, mine, theirs) {
@@ -1754,37 +1824,35 @@ function updateStorageUI() {
   const out = Object.assign(document.createElement('button'), { className: 'btn btn-ghost btn-sm', textContent: 'Đăng xuất' });
   out.onclick = () => {
     if (state.dirty && !confirm('Còn thay đổi chưa đồng bộ, đăng xuất sẽ mất. Tiếp tục?')) return;
-    localStorage.removeItem('ncd_token'); localStorage.removeItem('ncd_cache'); location.reload();
+    localStorage.removeItem('ncd_token'); localStorage.removeItem('ncd_cache'); localStorage.removeItem('ncd_logged'); location.reload();
   };
   hint.append(document.createElement('br'), out);
 }
 function loginGate() {
-  clearInterval(pollTimer);
-  renderGate(`<h2>Đăng nhập</h2><p>Đăng nhập Google để dùng dữ liệu trên Drive.</p><a class="btn btn-primary" href="${API_URL}/login">Đăng nhập Google</a>`);
+  renderGate('<h2>Đăng nhập</h2><p>Đăng nhập Google để dùng dữ liệu trên Drive.</p><button class="btn btn-primary" id="gLogin">Đăng nhập Google</button>');
+  document.getElementById('gLogin').onclick = () => signIn(startApp);
 }
-async function tryAutoReconnect() {
-  const m = location.hash.match(/^#token=([\w-]+)/);
-  if (m) { localStorage.setItem('ncd_token', m[1]); history.replaceState(null, '', location.pathname); }
-  token = localStorage.getItem('ncd_token');
-  if (!token) return loginGate();
+async function startApp() {
   state.dirHandle = driveDir;
   state.storageMode = 'fs';
   let cache = null;
   try { cache = JSON.parse(localStorage.getItem('ncd_cache')); } catch (e) { console.warn(e); }
   if (cache) { applyData(JSON.parse(cache.data)); version = cache.version; baseData = cache.base; state.dirty = cache.dirty; }
-  else baseData = snapshot();
-  bootIntoApp();
-  if (!cache) renderGate('<p>Đang tải dữ liệu…</p>');
+  else { baseData = snapshot(); if (!savedToken()) return loginGate(); }
+  if (cache) bootIntoApp(); else renderGate('<p>Đang tải dữ liệu…</p>');
   try {
     await pull();
     if (!cache) bootIntoApp();
   } catch (e) {
-    if (!localStorage.getItem('ncd_token')) return;
-    if (!cache) return renderGate('<p>Không tải được dữ liệu. Kiểm tra mạng rồi tải lại trang.</p>');
-    toast('Đang ngoại tuyến: thay đổi sẽ đồng bộ khi có mạng', true);
+    console.warn(e);
+    if (!cache) return loginGate();
   }
+  clearInterval(pollTimer);
   pollTimer = setInterval(saveAll, 7000);
   window.addEventListener('online', saveAll);
+}
+function tryAutoReconnect() {
+  if (localStorage.getItem('ncd_logged')) startApp(); else loginGate();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
