@@ -1041,6 +1041,17 @@ html.is-mobile,html.is-mobile body{overflow-x:hidden;}
 .is-mobile table.data-table td::before,.is-mobile table.canon-table td::before{white-space:nowrap;}
 .is-mobile td.mono{white-space:nowrap;}
 </style>
+<style>
+.is-mobile .contact-row .field:has(input[data-c="salute"]) label:empty::before{content:'Gọi là';}
+.is-mobile .contact-row .field:has(input[data-c="self"]) label:empty::before{content:'Mình xưng';}
+</style>
+<style>
+.todo-table{width:100%;min-width:820px;border-collapse:collapse;}
+.todo-table th,.todo-table td{border-bottom:1px solid var(--line,#d8c8b0);padding:8px 6px;text-align:left;vertical-align:top;white-space:nowrap;}
+.todo-table td.wide{width:36%;}
+.todo-table textarea{width:100%;min-width:220px;font:inherit;padding:6px 8px;border:1px solid #d8c8b0;border-radius:8px;background:#fff;resize:vertical;}
+.todo-table input[type=checkbox]{width:20px;height:20px;}
+</style>
 </head>
 <body>
 <!-- The app shell / connect gate are both rendered by app.js at boot. -->
@@ -1112,7 +1123,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
    gate is reachable, so the data always lives on the user's disk.
    ============================================================ */
 
-const DB_FILES = ['customers', 'quotations', 'orders', 'activities', 'revenue', 'poReceived', 'targets', 'canonOrders', 'notes', 'areas', 'zones', 'annualTargets'];
+const DB_FILES = ['customers', 'quotations', 'orders', 'activities', 'revenue', 'poReceived', 'targets', 'canonOrders', 'notes', 'areas', 'zones', 'annualTargets', 'todos', 'mailTemplates', 'mailSign'];
 
 // The app shell (sidebar + topbar + view container) — injected into document.body
 // once a data folder is successfully connected. Kept as a JS string (rather than
@@ -1143,7 +1154,8 @@ const APP_SHELL_HTML = `
       <button class="nav-item" data-view="canon">
         <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span> Canon
       </button>
-      <button class="nav-item" data-view="activities">
+      <button class="nav-item" data-view="todo"><span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h10M10 12h10M10 18h10M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/></svg></span><span>Danh sách việc cần làm</span></button>
+<button class="nav-item" data-view="activities">
         <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span> Hoạt động
       </button>
       <button class="nav-item" data-view="report">
@@ -1203,6 +1215,9 @@ const state = {
     targets: [],     // {month:'YYYY-MM', amount} (dữ liệu cũ)
     annualTargets: [], // {year, amount}
     areas: [],       // Khu vực: {id, name}
+    todos: [],
+    mailTemplates: [],
+    mailSign: [],
     zones: [],       // Khu công nghiệp: {id, name}
     notes: [],       // Settings notes: {id, title, text, createdAt, updatedAt}
     canonOrders: [], // Canon screen: {id, po, orderDate, item, qty, unit, unitPrice, amount, promisedDate, shipTo, vaitechDate, note}
@@ -1885,6 +1900,7 @@ const VIEW_TITLES = {
   quotations: 'Báo giá',
   orders: 'Đơn hàng của tôi',
   canon: 'Canon — Đơn hàng & giao hàng',
+  todo: 'Danh sách việc cần làm',
   activities: 'Hoạt động',
   report: 'Báo cáo tháng',
   settings: 'Cài đặt',
@@ -1909,6 +1925,7 @@ function render() {
     quotations: renderQuotationsView,
     orders: renderOrdersView,
     canon: renderCanonView,
+    todo: renderTodoView,
     activities: renderActivitiesView,
     report: renderReportView,
     settings: renderSettingsView,
@@ -1955,7 +1972,7 @@ new MutationObserver(() => {
 }).observe(document.documentElement, { childList: true, subtree: true });
 MOBILE_MQ.addEventListener('change', () => { applyMobileMode(); labelTables(document); });
 
-const TAB_MAIN = [['customers', 'Khách hàng'], ['quotations', 'Báo giá'], ['orders', 'Đơn hàng'], ['activities', 'Hoạt động']];
+const TAB_MAIN = [['customers', 'Khách hàng'], ['quotations', 'Báo giá'], ['orders', 'Đơn hàng'], ['todo', 'Việc cần làm'], ['activities', 'Hoạt động']];
 const TAB_MORE = ['report', 'canon', 'settings'];
 const TAB_MORE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></svg>';
 
@@ -2232,6 +2249,10 @@ function openCustomerModal(id) {
         <input data-c="phone" data-i="${i}" value="${escapeHtml(p.phone)}"></div>
       <div class="field" style="flex:1.2;"><label>${i === 0 ? 'Email' : ''}</label>
         <input data-c="email" data-i="${i}" value="${escapeHtml(p.email)}"></div>
+      <div class="field" style="flex:.7;"><label>${i === 0 ? 'Gọi là' : ''}</label>
+        <input data-c="salute" data-i="${i}" value="${escapeHtml(p.salute || '')}" placeholder="anh/chị"></div>
+      <div class="field" style="flex:.7;"><label>${i === 0 ? 'Mình xưng' : ''}</label>
+        <input data-c="self" data-i="${i}" value="${escapeHtml(p.self || '')}" placeholder="em/mình"></div>
       <button class="icon-btn danger" data-remove-contact="${i}" title="Bỏ" style="margin-bottom:14px;" ${contacts.length === 1 ? 'disabled' : ''}>✕</button>
     </div>
   `).join('');
@@ -4114,6 +4135,156 @@ let activitiesCursor = null;
 let activitiesShowAll = false;
 let activitiesPage = 1;
 const ACTIVITIES_PAGE_SIZE = 30;
+
+/* ===== DANH SÁCH VIỆC CẦN LÀM ===== */
+let todoTab = 'todo';
+const daysAgo = (n) => new Date(Date.now() - n * 864e5);
+// Thư ảo để dùng thử (chưa nối Outlook)
+const demoMails = [
+  { id: 1, folder: 'Khách hàng', from: 'minh.tran@abc-tech.example', name: 'Minh', company: 'Công ty ABC Tech', sub: 'Hỏi giá xích tải RS60', at: daysAgo(4) },
+  { id: 2, folder: 'Đơn hàng', from: 'lan.pham@hoaphat-demo.example', name: 'Lan', company: 'Công ty Hòa Phát Demo', sub: 'Xác nhận ngày giao PO 1025', at: daysAgo(1) },
+];
+const mailOff = new Set(), mailDone = new Set();
+const defaultTemplates = [
+  { id: 'tpl-a', name: 'Đã nhận yêu cầu', body: 'Kính gửi {anh/chị} {ten},\n\n{em/mình} đã nhận được email "{tieu_de}" và sẽ phản hồi {anh/chị} sớm.' },
+  { id: 'tpl-b', name: 'Gửi báo giá', body: 'Kính gửi {anh/chị} {ten},\n\nNgày {ngay}, {em/mình} gửi {cong_ty} báo giá theo yêu cầu "{tieu_de}".' },
+];
+const mailTemplates = () => (state.data.mailTemplates.length ? state.data.mailTemplates : defaultTemplates);
+const signText = () => (state.data.mailSign[0] ? state.data.mailSign[0].text : '');
+const todayVN = () => new Date().toLocaleDateString('vi-VN');
+
+function renderTodoView(container) {
+  const tabs = [['todo', 'Việc cần làm'], ['mail', 'Hộp thư (dùng thử)'], ['tpl', 'Mẫu và chữ ký']];
+  container.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">${tabs.map(([k, l]) => `<button class="btn btn-sm ${todoTab === k ? 'btn-primary' : 'btn-outline'}" data-todo-tab="${k}">${l}</button>`).join('')}</div><div id="todoBody"></div>`;
+  container.querySelectorAll('[data-todo-tab]').forEach((b) => b.addEventListener('click', () => { todoTab = b.dataset.todoTab; render(); }));
+  const body = container.querySelector('#todoBody');
+  ({ todo: renderTodoTable, mail: renderMailList, tpl: renderMailTemplates })[todoTab](body);
+}
+
+function renderTodoTable(el) {
+  const list = state.data.todos;
+  el.innerHTML = `<button class="btn btn-primary btn-sm" id="todoAdd" style="margin-bottom:10px;">+ Thêm việc</button>
+    <div class="panel" style="overflow-x:auto;"><table class="todo-table">
+      <thead><tr><th>STT</th><th>Ngày tạo</th><th>Nội dung</th><th>Ghi chú</th><th>Đã xong</th><th>Ngày hoàn thành</th><th></th></tr></thead>
+      <tbody>${list.map((t, i) => `<tr data-row="${t.id}"><td>${i + 1}</td><td>${escapeHtml(t.date)}</td>
+        <td class="wide"><textarea rows="2" data-k="text">${escapeHtml(t.text)}</textarea></td>
+        <td class="wide"><textarea rows="2" data-k="note">${escapeHtml(t.note)}</textarea></td>
+        <td><input type="checkbox" data-done ${t.done ? 'checked' : ''}></td><td data-donedate>${escapeHtml(t.doneDate || '')}</td>
+        <td><button class="icon-btn danger" data-del title="Xóa">${ICONS.trash}</button></td></tr>`).join('') || '<tr><td colspan="7">Chưa có việc nào.</td></tr>'}</tbody>
+    </table></div>`;
+  el.querySelector('#todoAdd').addEventListener('click', () => {
+    const t = { id: uid('todo'), date: todayVN(), text: '', note: '', done: false, doneDate: '' };
+    list.push(t);
+    markDirty();
+    render();
+    document.querySelector(`[data-row="${t.id}"] textarea`).focus();
+  });
+  el.querySelectorAll('[data-row]').forEach((tr) => {
+    const find = () => state.data.todos.find((t) => t.id === tr.dataset.row);
+    tr.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('input', () => { const t = find(); if (t) { t[x.dataset.k] = x.value; markDirty(); } }));
+    tr.querySelector('[data-done]').addEventListener('change', (e) => {
+      const t = find();
+      if (!t) return;
+      t.done = e.target.checked;
+      t.doneDate = t.done ? todayVN() : '';
+      tr.querySelector('[data-donedate]').textContent = t.doneDate;
+      markDirty();
+    });
+    tr.querySelector('[data-del]').addEventListener('click', () => {
+      if (!confirm('Xóa việc này?')) return;
+      state.data.todos = state.data.todos.filter((t) => t.id !== tr.dataset.row);
+      markDirty();
+      render();
+    });
+  });
+}
+
+// Người nhận: ưu tiên người liên hệ trong màn hình Khách hàng (theo địa chỉ email).
+function mailPerson(m) {
+  for (const c of state.data.customers) {
+    const p = (c.contacts || []).find((x) => (x.email || '').trim().toLowerCase() === m.from);
+    if (p) return { ten: (p.name || '').trim().split(/\s+/).pop(), cong_ty: c.name, goi: (p.salute || '').trim().toLowerCase(), xung: (p.self || '').trim().toLowerCase() };
+  }
+  return { ten: m.name, cong_ty: m.company, goi: '', xung: '' };
+}
+
+function renderMailList(el) {
+  const folders = [...new Set(demoMails.map((m) => m.folder))];
+  const list = demoMails.filter((m) => !mailOff.has(m.folder) && !mailDone.has(m.id));
+  el.innerHTML = `<p class="muted">Dữ liệu ảo, không có thư nào được gửi thật.</p>
+    <p>Thư mục theo dõi: ${folders.map((f) => `<label style="margin-right:12px;"><input type="checkbox" data-folder="${f}" ${mailOff.has(f) ? '' : 'checked'}> ${f}</label>`).join('')}</p>
+    ${list.map((m) => `<div class="panel" style="margin-bottom:10px;"><b>${escapeHtml(m.sub)}</b><div class="muted">${escapeHtml(m.from)} · chờ ${Math.floor((Date.now() - m.at) / 864e5)} ngày</div><button class="btn btn-outline btn-sm" data-reply="${m.id}" style="margin-top:8px;">Soạn trả lời</button></div>`).join('') || '<p>Không còn thư chờ phản hồi.</p>'}`;
+  el.querySelectorAll('[data-folder]').forEach((x) => x.addEventListener('change', () => { x.checked ? mailOff.delete(x.dataset.folder) : mailOff.add(x.dataset.folder); render(); }));
+  el.querySelectorAll('[data-reply]').forEach((b) => b.addEventListener('click', () => composeReply(demoMails.find((m) => m.id === Number(b.dataset.reply)))));
+}
+
+function composeReply(m) {
+  const who = mailPerson(m), items = mailTemplates();
+  openModal(`<div class="modal-header"><h3>Trả lời email</h3><button class="modal-close" id="mClose">×</button></div>
+    <div class="modal-body">
+      <div class="field"><label>Gửi đến</label><input value="${escapeHtml(m.from)}" readonly></div>
+      <div class="field"><label>Chọn mẫu</label><select id="rTpl"><option value="">— Chọn —</option>${items.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join('')}</select></div>
+      <div id="rSlots"></div>
+      <div class="field"><label>Nội dung</label><textarea id="rBody" rows="10"></textarea></div>
+      <label><input type="checkbox" id="rOk"> Tôi đã kiểm tra người nhận và nội dung</label>
+    </div>
+    <div class="modal-footer"><button class="btn btn-primary" id="rSend" disabled>Gửi (giả lập)</button></div>`, { wide: true });
+  const $ = (id) => document.getElementById(id);
+  const check = () => { $('rSend').disabled = !$('rOk').checked || !$('rTpl').value || /\{[^{}]*\}/.test($('rBody').value); };
+  const cap = (v, i, all) => (/(^|\n|[.!?]\s)$/.test(all.slice(0, i)) ? v[0].toUpperCase() + v.slice(1) : v);
+  $('mClose').addEventListener('click', closeModal);
+  $('rOk').addEventListener('change', check);
+  $('rBody').addEventListener('input', () => { $('rOk').checked = false; check(); });
+  $('rTpl').addEventListener('change', () => {
+    const t = items.find((x) => x.id === $('rTpl').value), chosen = {};
+    const slots = t ? [...new Set([...t.body.matchAll(/\{([^{}\n]*\/[^{}\n]*)\}/g)].map((x) => x[1]))] : [];
+    const values = { ten: who.ten, cong_ty: who.cong_ty, tieu_de: m.sub, ngay: todayVN() };
+    const paint = () => {
+      $('rBody').value = t ? t.body.replace(/\{([^{}\n]+)\}/g, (x, key, i, all) => {
+        const v = key.includes('/') ? chosen[key] : values[key];
+        return v ? cap(v, i, all) : x;
+      }) + '\n\n' + signText() : '';
+      $('rOk').checked = false;
+      check();
+    };
+    $('rSlots').innerHTML = slots.map((g, n) => {
+      const opts = g.split('/').map((x) => x.trim()).filter((x) => x && !/^(\.+|…)$/.test(x));
+      chosen[g] = [who.xung, who.goi].find((x) => opts.includes(x)) || '';
+      return `<div class="field"><label>{${escapeHtml(g)}}</label><select data-slot="${n}"><option value="">— Chọn —</option>${opts.map((o) => `<option ${o === chosen[g] ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select></div>`;
+    }).join('');
+    $('rSlots').querySelectorAll('[data-slot]').forEach((x) => x.addEventListener('change', () => { chosen[slots[x.dataset.slot]] = x.value; paint(); }));
+    paint();
+  });
+  $('rSend').addEventListener('click', () => {
+    if (!confirm('Gửi thư này đến ' + m.from + '?')) return;
+    mailDone.add(m.id);
+    closeModal();
+    render();
+    toast('Đã gửi (giả lập)');
+  });
+}
+
+function renderMailTemplates(el) {
+  el.innerHTML = `<p class="muted">Chỗ tự điền: {ten} {cong_ty} {tieu_de} {ngay}. Chỗ tự chọn: {anh/chị}, {em/mình}…</p>
+    ${mailTemplates().map((t) => `<div class="panel" style="margin-bottom:10px;" data-tpl="${t.id}">
+      <div class="field"><label>Tên mẫu</label><input data-k="name" value="${escapeHtml(t.name)}"></div>
+      <div class="field"><label>Nội dung</label><textarea rows="5" data-k="body">${escapeHtml(t.body)}</textarea></div>
+      <button class="btn btn-ghost btn-sm" data-del>Xóa mẫu</button></div>`).join('')}
+    <button class="btn btn-outline btn-sm" id="tplAdd">+ Thêm mẫu</button>
+    <div class="field" style="margin-top:14px;"><label>Chữ ký (chép từ Outlook dán vào)</label><textarea id="mailSign" rows="5">${escapeHtml(signText())}</textarea></div>`;
+  const own = () => { if (!state.data.mailTemplates.length) state.data.mailTemplates = defaultTemplates.map((t) => ({ ...t })); return state.data.mailTemplates; };
+  el.querySelectorAll('[data-tpl]').forEach((box) => {
+    box.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('input', () => { const t = own().find((i) => i.id === box.dataset.tpl); if (t) { t[x.dataset.k] = x.value; markDirty(); } }));
+    box.querySelector('[data-del]').addEventListener('click', () => {
+      if (!confirm('Xóa mẫu này?')) return;
+      state.data.mailTemplates = own().filter((i) => i.id !== box.dataset.tpl);
+      markDirty();
+      render();
+    });
+  });
+  el.querySelector('#tplAdd').addEventListener('click', () => { own().push({ id: uid('tpl'), name: 'Mẫu mới', body: 'Kính gửi {anh/chị} {ten},\n\n' }); markDirty(); render(); });
+  el.querySelector('#mailSign').addEventListener('input', (e) => { state.data.mailSign = [{ id: 'sign', text: e.target.value }]; markDirty(); });
+}
 
 function renderActivitiesView(container) {
   if (!activitiesCursor) activitiesCursor = monthValueToCursor(currentMonthValue());
