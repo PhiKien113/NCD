@@ -1862,6 +1862,119 @@ function tryAutoReconnect() {
   if (localStorage.getItem('ncd_logged')) startApp(); else loginGate();
 }
 
+
+/* ---------------- Router ---------------- */
+
+const VIEW_TITLES = {
+  customers: 'Khách hàng',
+  quotations: 'Báo giá',
+  orders: 'Đơn hàng của tôi',
+  canon: 'Canon — Đơn hàng & giao hàng',
+  activities: 'Hoạt động',
+  report: 'Báo cáo tháng',
+  settings: 'Cài đặt',
+};
+
+function setView(view) {
+  state.view = view;
+  render();
+}
+
+function render() {
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === state.view);
+  });
+  document.getElementById('viewTitle').textContent = VIEW_TITLES[state.view];
+  syncTabbar();
+  window.scrollTo(0, 0);
+  const container = document.getElementById('viewContainer');
+  container.innerHTML = '';
+  const renderers = {
+    customers: renderCustomersView,
+    quotations: renderQuotationsView,
+    orders: renderOrdersView,
+    canon: renderCanonView,
+    activities: renderActivitiesView,
+    report: renderReportView,
+    settings: renderSettingsView,
+  };
+  renderers[state.view](container);
+}
+
+function closeModal() {
+  document.getElementById('modalRoot').innerHTML = '';
+}
+
+function openModal(html, opts) {
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop"><div class="modal ${opts && opts.wide ? 'modal-wide' : ''}">${html}</div></div>`;
+  root.querySelectorAll('.cal-picker').forEach((el) => initCalPicker(el.id));
+  document.getElementById('modalBackdrop').addEventListener('mousedown', (e) => {
+    if (e.target.id === 'modalBackdrop') closeModal();
+  });
+}
+
+/* ---------------- Mobile mode (iPhone) ---------------- */
+// html.is-mobile switches on the phone layout: bottom tab bar, card lists, bottom-sheet dialogs.
+const MOBILE_MQ = window.matchMedia ? window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)') : { matches: false, addEventListener() {} };
+function applyMobileMode() { document.documentElement.classList.toggle('is-mobile', MOBILE_MQ.matches); }
+applyMobileMode();
+
+// Gives every table cell a data-label (its column title) so rows can be shown as cards on the phone.
+function labelTables(root) {
+  (root || document).querySelectorAll('table.data-table, table.canon-table, table.qe-grid').forEach((tb) => {
+    const heads = [...tb.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    if (!heads.length) return;
+    tb.querySelectorAll('tbody tr').forEach((tr) => {
+      [...tr.children].forEach((td, i) => {
+        if (td.tagName === 'TD' && td.dataset.label === undefined && !td.hasAttribute('colspan')) td.dataset.label = heads[i] || '';
+      });
+    });
+  });
+}
+let labelFrame = 0;
+new MutationObserver(() => {
+  if (!document.documentElement.classList.contains('is-mobile')) return;
+  cancelAnimationFrame(labelFrame);
+  labelFrame = requestAnimationFrame(() => labelTables(document));
+}).observe(document.documentElement, { childList: true, subtree: true });
+MOBILE_MQ.addEventListener('change', () => { applyMobileMode(); labelTables(document); });
+
+const TAB_MAIN = [['customers', 'Khách hàng'], ['quotations', 'Báo giá'], ['orders', 'Đơn hàng'], ['activities', 'Hoạt động']];
+const TAB_MORE = ['report', 'canon', 'settings'];
+const TAB_MORE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></svg>';
+
+function navIcon(view) {
+  const n = document.querySelector(`.sidebar .nav-item[data-view="${view}"] .nav-ico`);
+  return n ? n.innerHTML : '';
+}
+function buildTabbar() {
+  const bar = document.getElementById('tabbar');
+  if (!bar) return;
+  bar.innerHTML = TAB_MAIN.map(([v, l]) => `<button type="button" class="tab-i" data-tab-view="${v}"><span class="ti">${navIcon(v)}</span><span class="tl">${l}</span></button>`).join('')
+    + `<button type="button" class="tab-i" data-tab-more="1"><span class="ti">${TAB_MORE_ICON}</span><span class="tl">Thêm</span></button>`;
+  bar.querySelectorAll('[data-tab-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.tabView)));
+  bar.querySelector('[data-tab-more]').addEventListener('click', openMoreSheet);
+}
+function syncTabbar() {
+  const bar = document.getElementById('tabbar');
+  if (!bar) return;
+  bar.querySelectorAll('[data-tab-view]').forEach((b) => b.classList.toggle('active', b.dataset.tabView === state.view));
+  const more = bar.querySelector('[data-tab-more]');
+  if (more) more.classList.toggle('active', TAB_MORE.includes(state.view));
+}
+function openMoreSheet() {
+  openModal(`
+    <div class="modal-header"><h3>Thêm</h3><button class="modal-close" id="mClose">×</button></div>
+    <div class="modal-body more-list">
+      ${TAB_MORE.map((v) => `<button type="button" class="more-item" data-more-view="${v}"><span class="nav-ico">${navIcon(v)}</span>${VIEW_TITLES[v]}<span class="more-chev">›</span></button>`).join('')}
+    </div>`);
+  document.getElementById('mClose').addEventListener('click', closeModal);
+  document.querySelectorAll('[data-more-view]').forEach((b) => b.addEventListener('click', () => { closeModal(); setView(b.dataset.moreView); }));
+}
+
+/* ---------------- Boot ---------------- */
+
 document.addEventListener('DOMContentLoaded', () => {
   tryAutoReconnect();
 });
