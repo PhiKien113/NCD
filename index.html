@@ -2367,6 +2367,7 @@ function foldVN(t) {
 }
 
 let quotesQuery = '';
+const quotesOpen = new Set(); // khách hàng đang mở trong danh sách báo giá
 let quotesCust = '';
 
 function renderQuotationsView(container) {
@@ -2624,7 +2625,11 @@ function qePct(it) {
   if (qe.pctMode === 'each' && it.pct !== null && it.pct !== undefined) return it.pct;
   return qe.globalPct || 0;
 }
-function qePrice(it) { return Math.round((it.cost || 0) * (1 + qePct(it) / 100)); }
+// Báo giá nhập thủ công: giá bán sau lợi nhuận làm tròn LÊN hàng nghìn.
+function qePrice(it) {
+  const v = Math.round((it.cost || 0) * (1 + qePct(it) / 100));
+  return qe.mode === 'manual' ? Math.ceil(v / 1000) * 1000 : v;
+}
 function qeAmount(it) { return it.keepAmount ? (it.amount || 0) : (it.qty || 0) * qePrice(it); }
 
 function qeFresh(mode) {
@@ -3201,13 +3206,20 @@ function renderQuoteTable() {
   const holder = document.getElementById('quoteTableHolder');
   if (!holder) return;
   const qCustKey = (q) => q.customerId || ('n:' + normalizeName(q.customerName));
+  const custOf = (q) => state.data.customers.find((c) => c.id === q.customerId)
+    || state.data.customers.find((c) => normalizeName(c.name) === normalizeName(q.customerName));
+  const custCompare = (a, b) => {
+    const x = custOf(a), y = custOf(b);
+    if (!x || !y) return (x ? -1 : 0) + (y ? 1 : 0) || (a.customerName || '').localeCompare(b.customerName || '');
+    return (x.reportNo || Infinity) - (y.reportNo || Infinity) || (x.name || '').localeCompare(y.name || '');
+  };
   const custSel = document.getElementById('quoteCust');
   if (custSel) {
     const m = new Map();
-    state.data.quotations.forEach((q) => { if (!m.has(qCustKey(q))) m.set(qCustKey(q), q.customerName || '(không tên)'); });
+    state.data.quotations.slice().sort(custCompare).forEach((q) => { if (!m.has(qCustKey(q))) m.set(qCustKey(q), q.customerName || '(không tên)'); });
     if (quotesCust && !m.has(quotesCust)) quotesCust = '';
     custSel.innerHTML = '<option value="">Tất cả khách hàng</option>'
-      + [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]))
+      + [...m.entries()]
         .map(([k, n]) => `<option value="${escapeHtml(k)}" ${k === quotesCust ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('');
   }
   let list = state.data.quotations.slice().sort((a, b) => (b.quoteDate || '').localeCompare(a.quoteDate || ''));
@@ -3223,7 +3235,10 @@ function renderQuoteTable() {
     const it = (q.items || []).find((x) => itemText(x).includes(qFold));
     return it ? `<div class="cust-sub">${escapeHtml([it.model, it.description].filter(Boolean).join(' · '))}</div>` : '';
   };
-  const { pageItems: quotePageItems, ...quotePageInfo } = paginate(list, quotesPage, QUOTES_PAGE_SIZE);
+  const byCust = new Map();
+  list.slice().sort(custCompare).forEach((q) => { const c = custOf(q), k = c ? c.id : qCustKey(q); if (!byCust.has(k)) byCust.set(k, []); byCust.get(k).push(q); });
+  const groups = [...byCust.entries()].map(([key, items]) => ({ key, items: items.sort((a, b) => (b.quoteDate || '').localeCompare(a.quoteDate || '')) }));
+  const { pageItems: quotePageItems, ...quotePageInfo } = paginate(groups, quotesPage, QUOTES_PAGE_SIZE);
   quotesPage = quotePageInfo.page;
   if (!list.length) {
     const qp = document.getElementById('quotePagination'); if (qp) qp.innerHTML = '';
@@ -3234,13 +3249,9 @@ function renderQuoteTable() {
     </div>`;
     return;
   }
-  holder.innerHTML = `<table class="data-table">
-    <thead><tr><th>Số báo giá</th><th>Khách hàng</th><th>Ngày báo giá</th><th>Số mặt hàng</th><th>Tổng</th><th></th></tr></thead>
-    <tbody>
-      ${quotePageItems.map((q) => `
+  const quoteRow = (q) => `
         <tr>
           <td><strong>${escapeHtml(q.quotationNo)}</strong>${matchLine(q)}</td>
-          <td>${escapeHtml(q.customerName)}</td>
           <td>${fmtDate(q.quoteDate)}</td>
           <td>${q.items.length}</td>
           <td class="mono">${fmtVN(q.totalAmount)}${(() => { const v = quoteVat(q); return v.on && v.pct ? `<div class="cust-sub">Tổng cộng ${fmtVN(Math.round(v.grand))}</div>` : ''; })()}</td>
@@ -3253,9 +3264,20 @@ function renderQuoteTable() {
             </div>
           </td>
         </tr>
-      `).join('')}
-    </tbody>
-  </table>`;
+      `;
+  holder.innerHTML = quotePageItems.map((g) => {
+    const open = !!qFold || !!quotesCust || quotesOpen.has(g.key);
+    const c = custOf(g.items[0]);
+    return `<button type="button" data-group="${escapeHtml(g.key)}" aria-expanded="${open}" style="display:flex;width:100%;gap:12px;align-items:center;padding:13px 16px;border:0;border-bottom:1px solid var(--line);background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer;">
+        <span>${open ? '▾' : '▸'}</span><b style="min-width:24px;">${c && c.reportNo ? c.reportNo : '—'}</b><b style="flex:1;">${escapeHtml(g.items[0].customerName || '(không tên)')}</b><span class="muted">${g.items.length} báo giá</span></button>
+      ${open ? `<div style="overflow-x:auto;"><table class="data-table">
+        <thead><tr><th>Số báo giá</th><th>Ngày báo giá</th><th>Số mặt hàng</th><th>Tổng</th><th></th></tr></thead>
+        <tbody>${g.items.map(quoteRow).join('')}</tbody></table></div>` : ''}`;
+  }).join('');
+  holder.querySelectorAll('[data-group]').forEach((b) => b.addEventListener('click', () => {
+    if (!quotesOpen.delete(b.dataset.group)) quotesOpen.add(b.dataset.group);
+    renderQuoteTable();
+  }));
   renderPaginationControls('quotePagination', quotePageInfo, QUOTES_PAGE_SIZE, (pg) => { quotesPage = pg; renderQuoteTable(); });
   holder.querySelectorAll('[data-pdf]').forEach((b) => b.addEventListener('click', () => openQuotePdfDialog(b.dataset.pdf)));
   holder.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openQuotationEdit(b.dataset.edit)));
